@@ -37,7 +37,7 @@ const BOOKS = [
 
 // shown in the window that opens when the snowboard or helmet is clicked — fill these in
 const SPORTS = [
-  { name: 'Snowboarding', note: 'Started 3 years ago, Visited Bansko in Hungary,Parnassos' },
+  { name: 'Snowboarding', note: 'Started 3 years ago, visited Bansko in Bulgaria and Parnassos' },
   { name: 'Basketball', note: 'I played basketball from middle school and i now play when i have the time' },
 ]
 
@@ -52,6 +52,8 @@ const SKILLS = [
 // shown in the Hobbies window that opens when the 3D printer is clicked — put the photos in public/prints/ and list them here,
 // e.g. { src: '/prints/benchy.jpg', caption: 'Benchy' }
 const PRINTS = []
+
+const LED_COLOR = '#9b5cff' // the LED strip's colour until one is picked in its window
 
 const xyz = (v) => ({ x: v.x, y: v.y, z: v.z })
 
@@ -82,6 +84,10 @@ export default function App() {
   const [sportsOpen, setSportsOpen] = useState(false)
   const [printsOpen, setPrintsOpen] = useState(false)
   const [skillsOpen, setSkillsOpen] = useState(false)
+  const [ledsOpen, setLedsOpen] = useState(false)
+  const [ledOn, setLedOn] = useState(true)
+  const [ledColor, setLedColor] = useState(LED_COLOR)
+  const ledRef = useRef(null) // (on, color) => passes the LED window's settings to the strips in the scene
   const [cvOpen, setCvOpen] = useState(false)
   const [tracks, setTracks] = useState(null) // null = loading, false = couldn't load, else the track list
   const [projectsOpen, setProjectsOpen] = useState(false)
@@ -157,6 +163,7 @@ export default function App() {
       Printer: '3D printer',
       CV: 'CV',
       Whiteboard: 'whiteboard',
+      Leds: 'LED strip',
     }
 
     // amount: 0 = no glow, 1 = full HOVER_TINT
@@ -245,11 +252,17 @@ export default function App() {
     // and the wooden trim along the top of the walls starts at TRIM_BOTTOM
     const WALL = -3.269, ROOM_EDGE = 3.81, TRIM_BOTTOM = 6.86
 
-    // LED strips along the top of both walls, just under the trim; they light up at night, when the blind is closed
-    const LED_COLOR = 0x9b5cff
+    // LED strips along the top of both walls, just under the trim; clicking them opens the LED window, whose switch and
+    // colour picker reach them through ledRef (below)
     const LED_GLOW = 8 // brightness of the light they throw on the walls
     const ledStrip = new THREE.MeshStandardMaterial({ color: 0x333333, emissive: LED_COLOR, emissiveIntensity: 0, toneMapped: false })
     const stripLength = ROOM_EDGE - WALL, stripMiddle = (ROOM_EDGE + WALL) / 2
+    const leds = new THREE.Group()
+    leds.name = 'Leds'
+    scene.add(leds)
+    selectableObjects.push(leds)
+    // the strips are too thin to click, so each sits in a bigger hidden box for clicks to hit (raycasts don't skip hidden meshes)
+    const hitArea = new THREE.MeshBasicMaterial()
     RectAreaLightUniformsLib.init()
     const ledLights = [
       // [strip size, strip centre, the direction out of its wall]
@@ -258,16 +271,30 @@ export default function App() {
     ].map(([size, centre, out]) => {
       const strip = new THREE.Mesh(new THREE.BoxGeometry(...size), ledStrip)
       strip.position.set(...centre)
-      scene.add(strip)
+      const outward = new THREE.Vector3(...out)
+      // the hit box: 0.35 out from the wall and 0.35 down from the trim, the strip's full length
+      const hitBox = new THREE.Mesh(new THREE.BoxGeometry(...size.map((s) => Math.max(s, 0.35))), hitArea)
+      hitBox.position.copy(strip.position).addScaledVector(outward, 0.155)
+      hitBox.position.y -= 0.155
+      hitBox.visible = false
+      leds.add(strip, hitBox)
       // its glow: a long thin area light out from the strip, facing down and into the wall, so the wall below lights up
       // (the further out, the further down the wall the glow reaches)
-      const outward = new THREE.Vector3(...out)
       const light = new THREE.RectAreaLight(LED_COLOR, 0, stripLength, 0.1)
       light.position.copy(strip.position).addScaledVector(outward, 0.3)
       light.lookAt(light.position.clone().sub(outward).setY(light.position.y - 1))
       scene.add(light)
       return light
     })
+
+    ledRef.current = (on, color) => {
+      ledStrip.emissive.set(color)
+      ledStrip.userData.emissive?.set(color) // the colour the hover glow fades back to (see paintTint)
+      ledLights.forEach((light) => light.color.set(color))
+      const tween = { duration: 0.4, overwrite: true }
+      gsap.to(ledStrip, { emissiveIntensity: on ? 1 : 0, ...tween })
+      ledLights.forEach((light) => gsap.to(light, { intensity: on ? LED_GLOW : 0, ...tween }))
+    }
 
     const BLIND_CLOSED_BOTTOM = 3.627 // top of the window sill in CV19.glb — lower edge of the closed blind
     let blindClosed = false
@@ -293,9 +320,6 @@ export default function App() {
       gsap.to(scene, { environmentIntensity: blindClosed ? ENV_FILL_DARK : ENV_FILL, ...tween })
       const { r, g, b } = blindClosed ? SKY_NIGHT : SKY_DAY
       gsap.to(sky, { r, g, b, ...tween })
-      // and night switches the LED strips on
-      gsap.to(ledStrip, { emissiveIntensity: blindClosed ? 1 : 0, ...tween })
-      ledLights.forEach((light) => gsap.to(light, { intensity: blindClosed ? LED_GLOW : 0, ...tween }))
     }
 
     // set when the model loads; the *Intensity values are the brightness given in Blender
@@ -352,6 +376,7 @@ export default function App() {
       else if (findNamed(hit.object, ['LaptopBase'])) toggleKeyboardLeds()
       else if (findNamed(hit.object, ['CV'])) setCvOpen(true)
       else if (findNamed(hit.object, ['Whiteboard'])) setSkillsOpen(true)
+      else if (findNamed(hit.object, ['Leds'])) setLedsOpen(true)
     }
 
     // zoom 4.5-18 units out; orbit only around the room's two open sides (+z to +x), from almost top-down to level with the target
@@ -594,6 +619,7 @@ export default function App() {
       setPrintsOpen(false)
       setCvOpen(false)
       setSkillsOpen(false)
+      setLedsOpen(false)
     }
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown)
@@ -767,11 +793,11 @@ export default function App() {
         selectableObjects.push(cv)
 
         // the skills whiteboard on the left wall, beside the book shelf; clicking it opens the Skills window
-        const BOARD_WIDTH = 2.2, BOARD_HEIGHT = 1.3
+        const BOARD_WIDTH = 1.6, BOARD_HEIGHT = 0.95 // the proportions drawWhiteboard is laid out for
         const whiteboard = new THREE.Group()
         whiteboard.name = 'Whiteboard'
         // level with the shelf (y 4.04, books up to 4.93) and 0.25 left of it, above the laptop screen (top y 3.72)
-        whiteboard.position.set(WALL, 4.65, -0.02)
+        whiteboard.position.set(WALL, 4.5, 0.18)
         const aluminium = new THREE.MeshStandardMaterial({ color: 0xc0c0c0, metalness: 0.5, roughness: 0.4 })
         const frame = new THREE.Mesh(new THREE.BoxGeometry(0.05, BOARD_HEIGHT + 0.08, BOARD_WIDTH + 0.08), aluminium)
         frame.position.x = 0.025
@@ -780,8 +806,8 @@ export default function App() {
         const face = new THREE.Mesh(new THREE.PlaneGeometry(BOARD_WIDTH, BOARD_HEIGHT).rotateY(Math.PI / 2), new THREE.MeshStandardMaterial({ map: boardTexture, roughness: 0.35 }))
         face.position.x = 0.051
         // the marker tray under the board, with a red and a blue marker lying in it
-        const tray = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.03, 0.8), aluminium)
-        tray.position.set(0.1, -BOARD_HEIGHT / 2 - 0.06, -0.4)
+        const tray = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.03, 0.6), aluminium)
+        tray.position.set(0.1, -BOARD_HEIGHT / 2 - 0.06, -0.35)
         whiteboard.add(frame, face, tray)
         ;[0xd32f2f, 0x1f4fbf].forEach((color, i) => {
           const marker = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.22, 8).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color, roughness: 0.5 }))
@@ -810,9 +836,9 @@ export default function App() {
         model.add(shelf)
         model.children.filter((obj) => obj.name.startsWith('book')).forEach((book) => shelf.attach(book))
         selectableObjects.push(shelf)
-        // the shelf and its books slide toward the back corner (CV20.glb has them at z -0.81 to 0.9; now -3.12 to -1.41, over the
-        // lamp and 0.15 short of the back wall), leaving room for the whiteboard beside them
-        const SHELF_SHIFT = -2.31
+        // the shelf and its books slide toward the back corner (CV20.glb has them at z -0.81 to 0.9; now -2.62 to -0.91, over the
+        // lamp and monitor), leaving room for the whiteboard beside them
+        const SHELF_SHIFT = -1.81
         shelf.position.z = SHELF_SHIFT
         model.getObjectByName('shelve').position.z += SHELF_SHIFT
 
@@ -948,6 +974,11 @@ export default function App() {
     }
   }, [])
 
+  // the LED window's switch and colour, applied to the strips (also once at the start, so they begin on)
+  useEffect(() => {
+    ledRef.current(ledOn, ledColor)
+  }, [ledOn, ledColor])
+
   return (
     <>
       <div ref={containerRef} style={{ width: '100vw', height: '100vh' }}>
@@ -956,7 +987,7 @@ export default function App() {
       {windowOpen && (
         <OsWindow title="about-me" label="About me" onClose={() => closeRef.current()}>
           <h1>{INFO.name}</h1>
-          <p className="subtitle">{INFO.title}</p>
+          <p className="subtitle">{INFO.education}</p>
           <p>{INFO.bio}</p>
           <ul className="links">
             {INFO.links.map((link) => (
@@ -1050,6 +1081,21 @@ export default function App() {
               </li>
             ))}
           </ul>
+        </OsWindow>
+      )}
+      {ledsOpen && (
+        <OsWindow title="led-strip" label="LED strip" onClose={() => setLedsOpen(false)}>
+          <h1>LED strip</h1>
+          <p className="subtitle">The lights along the top of the walls</p>
+          <div className="led-controls">
+            <label>
+              <input type="checkbox" checked={ledOn} onChange={(e) => setLedOn(e.target.checked)} /> On
+            </label>
+            <label>
+              {/* picking a colour switches them on, so the change shows */}
+              Colour <input type="color" value={ledColor} onChange={(e) => { setLedColor(e.target.value); setLedOn(true) }} />
+            </label>
+          </div>
         </OsWindow>
       )}
       {cvOpen && (

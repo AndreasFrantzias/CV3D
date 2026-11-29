@@ -103,6 +103,19 @@
   list-style: none;
 }
 
+/* the LED window's switch and colour picker */
+.led-controls {
+  display: flex;
+  gap: 28px;
+  font-size: 14px;
+}
+.led-controls label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
 /* the photo grid in the Hobbies window */
 .prints {
   display: grid;
