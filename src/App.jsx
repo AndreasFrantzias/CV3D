@@ -11,7 +11,10 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js'
 import { drawDesktop, drawGitHubProfile, drawWhiteboard } from './screens.js'
-import { groundSpot, clearOf, lumpyBall, addTrail, addSign, addClouds, addBirds, addRabbits } from './outdoors.js'
+import { groundSpot, lumpyBall, addClouds, addBirds, addRabbits } from './outdoors.js'
+import { Font } from 'three/examples/jsm/loaders/FontLoader.js'
+import { TextGeometry } from 'three/examples/jsm/geometries/TextGeometry.js'
+import helvetikerBold from 'three/examples/fonts/helvetiker_bold.typeface.json'
 import './App.css'
 
 // the small monitor's Projects window lists this account's public repos
@@ -107,7 +110,7 @@ export default function App() {
 
     const renderer = new THREE.WebGLRenderer()
     //renderer.antialias = true
-    renderer.setPixelRatio(window.devicePixelRatio)
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)) // past 2x (phones, 4K screens) it costs a lot and looks the same
     renderer.setSize(window.innerWidth, window.innerHeight)
     renderer.toneMapping = THREE.NeutralToneMapping // keeps colors saturated; AgX (Blender's default) washed them out
     renderer.toneMappingExposure = 1.4 // Neutral renders darker than AgX, so brighten to match
@@ -132,8 +135,71 @@ export default function App() {
     scene.environmentIntensity = ENV_FILL
 
     let model
+    let roomShown = false // the loaded room is in the scene (until then hovers and clicks have nothing to hit)
     let disposed = false
     const tickers = [] // per-frame updates for the moving outdoor things, each called with the seconds since the last frame
+
+    // the intro title: the name in chunky low-poly letters, popping in over the middle of the screen as the site opens;
+    // hovering it sends the letters flying off (updateHover), for good. It rides on the camera, TITLE_DISTANCE in front
+    const TITLE_DISTANCE = 4
+    const font = new Font(helvetikerBold)
+    const title = new THREE.Group()
+    title.position.z = -TITLE_DISTANCE
+    camera.add(title)
+    scene.add(camera) // so the title on it gets drawn
+    const titleLetters = []
+    let titleWidth = 0
+    for (const { text, size, color, y } of [
+      { text: 'ANDREAS FRANTZIAS', size: 0.42, color: 0xf6f1e7, y: 0.05 },
+      { text: 'personal website', size: 0.2, color: 0xffd166, y: -0.45 },
+    ]) {
+      // one mesh per letter, so each can fly off on its own; laid out with the font's own letter widths, centred
+      const material = new THREE.MeshLambertMaterial({ color, flatShading: true })
+      const advance = (char) => (font.data.glyphs[char].ha * size) / font.data.resolution
+      const lineWidth = [...text].reduce((width, char) => width + advance(char), 0)
+      titleWidth = Math.max(titleWidth, lineWidth)
+      let x = -lineWidth / 2
+      for (const char of text) {
+        if (char !== ' ') {
+          // curveSegments 2: the round letters come out faceted, low-poly style
+          const geometry = new TextGeometry(char, { font, size, depth: size * 0.25, curveSegments: 2, bevelEnabled: true, bevelThickness: size * 0.04, bevelSize: size * 0.03, bevelSegments: 1 })
+          geometry.computeBoundingBox()
+          const middle = geometry.boundingBox.getCenter(new THREE.Vector3())
+          geometry.translate(-middle.x, -middle.y, -middle.z) // so it spins about its own middle
+          const letter = new THREE.Mesh(geometry, material)
+          letter.position.set(x + middle.x, y + middle.y, 0)
+          letter.scale.setScalar(0) // until it pops in
+          title.add(letter)
+          titleLetters.push(letter)
+        }
+        x += advance(char)
+      }
+    }
+    // hovering anywhere over the title counts, not just on a letter (hidden meshes still get hit by raycasts)
+    const titleHitArea = new THREE.Mesh(new THREE.PlaneGeometry(titleWidth + 0.4, 1.3), new THREE.MeshBasicMaterial())
+    titleHitArea.position.y = -0.1
+    titleHitArea.visible = false
+    title.add(titleHitArea)
+
+    // narrow screens: shrink it to fit 85% of the view's width
+    function fitTitle() {
+      const viewWidth = 2 * TITLE_DISTANCE * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect
+      title.scale.setScalar(Math.min(1, (0.85 * viewWidth) / titleWidth))
+    }
+    fitTitle()
+
+    let titleState = 'appearing' // then 'shown', when hovering sends it off, then 'gone'
+    gsap.to(titleLetters.map((letter) => letter.scale), { x: 1, y: 1, z: 1, duration: 0.5, ease: 'back.out(2)', stagger: 0.04, delay: 0.3, onComplete: () => (titleState = 'shown') })
+
+    // each letter flies up and away, spinning and shrinking, one after another
+    function dismissTitle() {
+      titleState = 'gone'
+      const { randFloat, randFloatSpread } = THREE.MathUtils
+      const fly = { duration: 0.7, ease: 'power2.in', stagger: 0.025 }
+      gsap.to(titleLetters.map((letter) => letter.position), { x: () => `+=${randFloatSpread(1.5)}`, y: () => `+=${randFloat(1.5, 3)}`, ...fly })
+      gsap.to(titleLetters.map((letter) => letter.rotation), { x: () => randFloatSpread(6), y: () => randFloatSpread(6), z: () => randFloatSpread(3), ...fly })
+      gsap.to(titleLetters.map((letter) => letter.scale), { x: 0, y: 0, z: 0, ...fly, onComplete: () => camera.remove(title) })
+    }
 
     const raycaster = new THREE.Raycaster();
     const mouse = new THREE.Vector2(9, 9); // off-screen until the mouse moves, so nothing starts highlighted
@@ -145,7 +211,14 @@ export default function App() {
       const rect = renderer.domElement.getBoundingClientRect();
       // Calculate mouse position in normalized device coordinates (-1 to +1) for both components
       mouse.x = ((event.clientX -rect.left)/rect.width) * 2 - 1;
-      mouse.y = -((event.clientY - rect.top)/ rect.height) * 2 + 1;    }
+      mouse.y = -((event.clientY - rect.top)/ rect.height) * 2 + 1;
+      // the title goes when the pointer moves onto it (checked here, not every frame, so a mouse that was already
+      // resting in the middle when the site opened doesn't send it straight off)
+      if (titleState === 'shown') {
+        raycaster.setFromCamera(mouse, camera)
+        if (raycaster.intersectObject(title, true).length) dismissTitle()
+      }
+    }
     window.addEventListener('mousemove',onMouseMove);
 
     // hovering an item tints every mesh in it with a soft glow, added on top of its own emissive so lit screens stay lit
@@ -188,11 +261,11 @@ export default function App() {
 
     function updateHover() {
       raycaster.setFromCamera(mouse, camera)
-      const hit = focused ? null : raycaster.intersectObjects(selectableObjects, true)[0]
+      const hit = focused || !roomShown ? null : raycaster.intersectObjects(selectableObjects, true)[0]
       // highlight the whole clickable item (the chair, the shelf of books...), not just the one mesh under the mouse
       const item = hit ? findNamed(hit.object, Object.keys(ITEM_NAMES)) : null
       if (item === hoveredItem) return
-      renderer.domElement.style.cursor = item ? 'pointer' : ''
+      renderer.domElement.classList.toggle('hovering', !!item) // the yellow cursor (index.css)
       promptRef.current.classList.toggle('show', !!item)
       // only rewritten on hover, so the label keeps its text while it fades out
       if (item) promptRef.current.firstChild.textContent = ITEM_NAMES[item.name]
@@ -359,7 +432,7 @@ export default function App() {
     function onClick(event) {
       setLedMenu(null) // any click in the room closes the LED menu; one on the strip reopens it there
       // ignore the click that ends an orbit drag
-      if (focused || Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) > 5) return
+      if (focused || !roomShown || Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) > 5) return
       onMouseMove(event)
       raycaster.setFromCamera(mouse, camera)
       const hit = raycaster.intersectObjects(selectableObjects, true)[0]
@@ -633,7 +706,7 @@ export default function App() {
 
     const loader = new GLTFLoader()
     loader.load(
-      '/CV20.glb',
+      '/CV20-web.glb', // CV20.glb with its textures shrunk (scripts/compress-textures.py); preloaded in index.html
       (gltf) => {
         if (disposed) return
         model = gltf.scene
@@ -652,7 +725,9 @@ export default function App() {
         // for (let i = 0; i < model.children.length; i++) {
         //   model.children[i].name = `child_${i}`
         // }
-        scene.add(model)
+        // everything loaded from here on goes into `loaded`, which joins the scene only once its shaders are compiled (at the end)
+        const loaded = new THREE.Group()
+        loaded.add(model)
 
         // cartoony outdoors: flat sky colour, a flat green ground with pines, bushes and rocks on it, and fog that melts it all into the sky
         scene.background = sky
@@ -662,17 +737,11 @@ export default function App() {
         grass.rotation.x = -Math.PI / 2
         grass.position.y = box.min.y - 0.01 // just under the room so the floors don't flicker
         grass.receiveShadow = true
-        scene.add(grass)
+        loaded.add(grass)
 
         const { randFloat, randFloatSpread } = THREE.MathUtils
         const m = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3()
         const tilt = new THREE.Euler(), col = new THREE.Color()
-
-        // the stepping-stone trail and the name sign (outdoors.js), placed first so the trees, bushes and rocks keep off them;
-        // the sign turns to face the opening view's direction, so the name reads level on screen
-        const trail = addTrail(scene, grass.position.y)
-        const sign = addSign(scene, grass.position.y, Math.atan2(OPENING_VIEW.position[0] - OPENING_VIEW.target[0], OPENING_VIEW.position[2] - OPENING_VIEW.target[2]))
-        const keepOff = [...trail, ...sign]
 
         // low-poly pines: three stacked four-sided pyramids, one unit tall, as one instanced mesh
         const TREES = 700
@@ -684,25 +753,25 @@ export default function App() {
         const trees = new THREE.InstancedMesh(treeGeo, new THREE.MeshLambertMaterial({ color: 0x1f5a2c, flatShading: true }), TREES)
         for (let i = 0; i < TREES; i++) {
           // from just behind the orbiting camera (so none block the room) out to where the fog swallows them
-          groundSpot(11, 80, 0, pos, clearOf(keepOff, 2.5)).setY(grass.position.y) // 2.5: the widest trees' spread
+          groundSpot(11, 80, 0, pos).setY(grass.position.y)
           q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, Math.random() * Math.PI)
           trees.setMatrixAt(i, m.compose(pos, q, scl.setScalar(randFloat(3, 7))))
         }
-        scene.add(trees)
+        loaded.add(trees)
 
         // low-poly bushes, scattered in clumps of three
         const BUSHES = 600
         const bushes = new THREE.InstancedMesh(lumpyBall(1, 0.8, 1.15), new THREE.MeshLambertMaterial({ flatShading: true }), BUSHES)
         const clump = new THREE.Vector3()
         for (let i = 0; i < BUSHES; i++) {
-          if (i % 3 === 0) groundSpot(5, 60, 5.5, clump, clearOf(keepOff, 2.2)) // 2.2: the clump's spread plus a bush
+          if (i % 3 === 0) groundSpot(5, 60, 5.5, clump)
           const size = randFloat(0.35, 0.8)
           pos.set(clump.x + randFloatSpread(2), grass.position.y + size * 0.4, clump.z + randFloatSpread(2)) // bottom sunk into the ground
           q.setFromEuler(tilt.set(randFloatSpread(0.4), Math.random() * Math.PI * 2, randFloatSpread(0.4)))
           bushes.setMatrixAt(i, m.compose(pos, q, scl.set(size, size * 0.8, size))) // * 0.8: a little squat
           bushes.setColorAt(i, col.setHSL(randFloat(0.3, 0.35), 0.6, randFloat(0.32, 0.4), THREE.SRGBColorSpace))
         }
-        scene.add(bushes)
+        loaded.add(bushes)
 
         // low-poly rocks: chunkier lumps with fewer faces, in pairs of a rock and a smaller one beside it;
         // mostly pebbles, with the odd boulder kept well away from the room
@@ -713,7 +782,7 @@ export default function App() {
         for (let i = 0; i < ROCKS; i++) {
           const first = i % 2 === 0
           if (first) {
-            groundSpot(4.5, 50, 4.6, rockSpot, clearOf(keepOff, 1.6)) // 1.6: a boulder and its pebble
+            groundSpot(4.5, 50, 4.6, rockSpot)
             rockSize = Math.hypot(rockSpot.x, rockSpot.z) > 8 && Math.random() < 0.2 ? randFloat(0.5, 1.1) : randFloat(0.12, 0.4)
           }
           const size = first ? rockSize : rockSize * randFloat(0.4, 0.7)
@@ -723,10 +792,10 @@ export default function App() {
           rocks.setMatrixAt(i, m.compose(pos, q, scl.set(size * randFloat(0.9, 1.3), size * randFloat(0.6, 0.9), size * randFloat(0.9, 1.3))))
           rocks.setColorAt(i, col.setHSL(randFloat(0.1, 0.14), 0.08, randFloat(0.45, 0.6), THREE.SRGBColorSpace)) // warm greys
         }
-        scene.add(rocks)
+        loaded.add(rocks)
 
         // the moving parts of the outdoors (outdoors.js), updated every frame
-        tickers.push(addClouds(scene), addBirds(scene), addRabbits(scene, grass.position.y, clearOf(sign, 0.7)))
+        tickers.push(addClouds(loaded), addBirds(loaded), addRabbits(loaded, grass.position.y))
 
         model.traverse((obj) => {
           if (obj.isMesh) {
@@ -924,6 +993,19 @@ export default function App() {
           if (triangle.every(onWellFloor)) wellFloor.push(...triangle)
         }
         model.add(new THREE.Mesh(deck.geometry.clone().setIndex(wellFloor), ledMaterial))
+
+        // compile all the new shaders before the room appears, on the graphics driver's own threads where the browser can
+        // (KHR_parallel_shader_compile): compiling them on the first draw instead froze the page for over a second.
+        // They're compiled for the composer's buffer, which is what the room is drawn into (tone mapping happens later, in
+        // OutputPass), as shaders for drawing straight to the screen come out different and would be compiled all over again
+        renderer.setRenderTarget(composer.readBuffer)
+        const compiling = renderer.compileAsync(loaded, camera, scene) // the compiling starts now; the wait is what's async
+        renderer.setRenderTarget(null)
+        compiling.then(() => {
+          if (disposed) return
+          scene.add(loaded)
+          roomShown = true
+        })
       },
       undefined,
       (error) => console.error('Failed to load model:', error)
@@ -964,6 +1046,7 @@ export default function App() {
       camera.updateProjectionMatrix()
       renderer.setSize(window.innerWidth, window.innerHeight)
       composer.setSize(window.innerWidth, window.innerHeight)
+      fitTitle()
     }
 
     window.addEventListener('resize', handleResize)

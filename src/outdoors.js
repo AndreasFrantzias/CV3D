@@ -1,77 +1,18 @@
-// the outdoors around the room: shape helpers, the stone trail and name sign, plus the clouds, birds and rabbits.
-// the moving things' add* functions put them in the scene and return an update(dt) to call every frame (dt in seconds)
+// the outdoors around the room: shape helpers, plus the clouds, birds and rabbits.
+// each add* function puts its things in the scene and returns an update(dt) to call every frame (dt in seconds)
 import * as THREE from 'three'
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { Font } from 'three/examples/jsm/loaders/FontLoader.js'
-import { TextGeometry } from 'three/examples/jsm/geometries/TextGeometry.js'
-import helvetikerBold from 'three/examples/fonts/helvetiker_bold.typeface.json'
 
 const { randFloat, randFloatSpread, randInt } = THREE.MathUtils
 
 // a random spot on the ground (y = 0) minR-maxR from the room's centre, spread evenly by area,
-// with a keepOut-wide square around the room left clear, and only where isFree(spot) says so
-export function groundSpot(minR, maxR, keepOut, out = new THREE.Vector3(), isFree = () => true) {
+// with a keepOut-wide square around the room left clear
+export function groundSpot(minR, maxR, keepOut, out = new THREE.Vector3()) {
   do {
     const r = Math.sqrt(randFloat(minR ** 2, maxR ** 2)), a = Math.random() * Math.PI * 2
     out.set(Math.cos(a) * r, 0, Math.sin(a) * r)
-  } while ((Math.abs(out.x) < keepOut && Math.abs(out.z) < keepOut) || !isFree(out))
+  } while (Math.abs(out.x) < keepOut && Math.abs(out.z) < keepOut)
   return out
-}
-
-// isFree for groundSpot: true for spots at least gap away (across the ground) from every one of points
-export const clearOf = (points, gap) => (spot) => points.every((p) => Math.hypot(p.x - spot.x, p.z - spot.z) > gap)
-
-// flat low-poly stepping stones from the room's open front corner, curving out across the grass to the right
-// (the part of the ground in the opening view); returns where each stone is
-export function addTrail(scene, groundY) {
-  const STONES = 11
-  const path = new THREE.CatmullRomCurve3([[4.5, 3.4], [5.4, 1.9], [6.2, 0.5], [7, -0.9], [7.9, -2.3], [8.9, -3.4], [10, -4.2]].map(([x, z]) => new THREE.Vector3(x, groundY, z)))
-  const stones = new THREE.InstancedMesh(lumpyBall(0, 0.85, 1.15), new THREE.MeshLambertMaterial({ flatShading: true }), STONES)
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), scl = new THREE.Vector3(), col = new THREE.Color(), side = new THREE.Vector3()
-  const spots = path.getSpacedPoints(STONES - 1)
-  spots.forEach((spot, i) => {
-    // alternately a little left and right of the line, like footsteps
-    spot.add(side.crossVectors(path.getTangentAt(i / (STONES - 1)), THREE.Object3D.DEFAULT_UP).multiplyScalar(i % 2 ? 0.15 : -0.15))
-    q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, Math.random() * Math.PI)
-    stones.setMatrixAt(i, m.compose(spot, q, scl.set(randFloat(0.42, 0.55), 0.09, randFloat(0.32, 0.42)))) // flat, half sunk
-    stones.setColorAt(i, col.setHSL(randFloat(0.1, 0.14), 0.07, randFloat(0.44, 0.52), THREE.SRGBColorSpace)) // warm greys, like the rocks
-  })
-  stones.receiveShadow = true
-  scene.add(stones)
-  return spots
-}
-
-// the name in chunky low-poly letters, standing on the grass left of the room, with the smaller line just in front of it so
-// from above it reads as the line below; facing is the sign's turn about y (its baseline runs at right angles to it).
-// returns points along both lines
-export function addSign(scene, groundY, facing) {
-  const font = new Font(helvetikerBold)
-  const sign = new THREE.Group()
-  sign.position.set(-3.6, groundY, 7)
-  sign.rotation.y = facing
-  const LINES = [
-    { text: 'ANDREAS FRANTZIAS', size: 0.36, depth: 0.07, color: 0xf6f1e7, z: 0 },
-    { text: 'personal website', size: 0.2, depth: 0.05, color: 0xffd166, z: 0.6 },
-  ]
-  const TILT = 0.65 // each line leans back about 37°, to face the camera looking down on it, so the letters' tops don't show
-  const along = []
-  for (const { text, size, depth, color, z } of LINES) {
-    // curveSegments 2: the round letters come out faceted, like everything else out here
-    const geometry = new TextGeometry(text, { font, size, depth, curveSegments: 2, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.01, bevelSegments: 1 })
-    geometry.computeBoundingBox()
-    const { min, max } = geometry.boundingBox
-    const half = (max.x - min.x) / 2
-    geometry.translate(-min.x - half, -min.y, -(min.z + max.z) / 2) // centred on its bottom edge, which it leans back on
-    const letters = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({ color, flatShading: true }))
-    letters.position.z = z
-    letters.rotation.x = -TILT
-    letters.castShadow = letters.receiveShadow = true
-    sign.add(letters)
-    for (let x = -half; x <= half; x += 0.5) along.push(new THREE.Vector3(x, 0, z))
-  }
-  scene.add(sign)
-  sign.updateMatrixWorld()
-  return along.map((p) => sign.localToWorld(p))
 }
 
 // a low-poly lump (bushes, rocks, clouds): an icosahedron with its corners pushed in and out at random
@@ -154,9 +95,8 @@ export function addBirds(scene) {
   }
 }
 
-// low-poly rabbits hopping between random spots in the clearing between the room and the trees, pausing now and then,
-// and only where isFree(spot) says so (to keep them out of the name sign)
-export function addRabbits(scene, groundY, isFree) {
+// low-poly rabbits hopping between random spots in the clearing between the room and the trees, pausing now and then
+export function addRabbits(scene, groundY) {
   const RABBITS = 4
   const HOP_SPEED = 0.8 // units per second
   // one shape, head toward +z (lookAt turns that to where it's going): body, head and ears; the white tail is separate
@@ -172,11 +112,11 @@ export function addRabbits(scene, groundY, isFree) {
   const white = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true })
 
   // stays in the clearing: outside the room and short of the trees (which start 11 out)
-  const inClearing = (p) => Math.hypot(p.x, p.z) < 10 && (Math.abs(p.x) > 5 || Math.abs(p.z) > 5) && isFree(p)
+  const inClearing = (p) => Math.hypot(p.x, p.z) < 10 && (Math.abs(p.x) > 5 || Math.abs(p.z) > 5)
   const rabbits = Array.from({ length: RABBITS }, (_, i) => {
     const rabbit = new THREE.Group().add(new THREE.Mesh(bodyGeo, furs[i % furs.length]), new THREE.Mesh(tailGeo, white))
     rabbit.traverse((part) => (part.castShadow = true))
-    groundSpot(6, 9.5, 5.2, rabbit.position, isFree).setY(groundY)
+    groundSpot(6, 9.5, 5.2, rabbit.position).setY(groundY)
     rabbit.rotation.y = Math.random() * Math.PI * 2
     scene.add(rabbit)
     return { rabbit, target: rabbit.position.clone(), wait: randFloat(0, 5), hop: 0 }

@@ -35,7 +35,7 @@
   border: 0;
   border-radius: 50%;
 }
-.dot.close { background: #ff5f57; cursor: pointer; }
+.dot.close { background: #ff5f57; }
 .dot.min { background: #febc2e; }
 .dot.max { background: #28c840; }
 
@@ -124,7 +124,6 @@
   background: #4a4a4a;
   color: #ddd;
   font: 600 13px system-ui, sans-serif;
-  cursor: pointer;
 }
 .led-menu button[aria-pressed='true'] { background: #fff; color: #111; }
 .led-menu input[type='color'] {
@@ -134,7 +133,6 @@
   border: 2px solid #fff;
   border-radius: 50%;
   background: none;
-  cursor: pointer;
 }
 .led-menu input[type='color']::-webkit-color-swatch-wrapper { padding: 0; }
 .led-menu input[type='color']::-webkit-color-swatch { border: 0; border-radius: 50%; }
