@@ -84,10 +84,10 @@ export default function App() {
   const [sportsOpen, setSportsOpen] = useState(false)
   const [printsOpen, setPrintsOpen] = useState(false)
   const [skillsOpen, setSkillsOpen] = useState(false)
-  const [ledsOpen, setLedsOpen] = useState(false)
-  const [ledOn, setLedOn] = useState(true)
+  const [ledMenu, setLedMenu] = useState(null) // the screen point the LED strip was clicked at, where its mini menu shows; null when closed
+  const [ledOn, setLedOn] = useState(false) // off by day; closing the blind switches them on (toggleBlind)
   const [ledColor, setLedColor] = useState(LED_COLOR)
-  const ledRef = useRef(null) // (on, color) => passes the LED window's settings to the strips in the scene
+  const ledRef = useRef(null) // (on, color) => passes the LED menu's settings to the strips in the scene
   const [cvOpen, setCvOpen] = useState(false)
   const [tracks, setTracks] = useState(null) // null = loading, false = couldn't load, else the track list
   const [projectsOpen, setProjectsOpen] = useState(false)
@@ -252,7 +252,7 @@ export default function App() {
     // and the wooden trim along the top of the walls starts at TRIM_BOTTOM
     const WALL = -3.269, ROOM_EDGE = 3.81, TRIM_BOTTOM = 6.86
 
-    // LED strips along the top of both walls, just under the trim; clicking them opens the LED window, whose switch and
+    // LED strips along the top of both walls, just under the trim; clicking them opens the LED mini menu, whose switch and
     // colour picker reach them through ledRef (below)
     const LED_GLOW = 8 // brightness of the light they throw on the walls
     const ledStrip = new THREE.MeshStandardMaterial({ color: 0x333333, emissive: LED_COLOR, emissiveIntensity: 0, toneMapped: false })
@@ -320,6 +320,7 @@ export default function App() {
       gsap.to(scene, { environmentIntensity: blindClosed ? ENV_FILL_DARK : ENV_FILL, ...tween })
       const { r, g, b } = blindClosed ? SKY_NIGHT : SKY_DAY
       gsap.to(sky, { r, g, b, ...tween })
+      setLedOn(blindClosed) // night switches the LED strips on and day off; the LED menu can still change them after
     }
 
     // set when the model loads; the *Intensity values are the brightness given in Blender
@@ -353,6 +354,7 @@ export default function App() {
     }
 
     function onClick(event) {
+      setLedMenu(null) // any click in the room closes the LED menu; one on the strip reopens it there
       // ignore the click that ends an orbit drag
       if (focused || Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) > 5) return
       onMouseMove(event)
@@ -376,7 +378,7 @@ export default function App() {
       else if (findNamed(hit.object, ['LaptopBase'])) toggleKeyboardLeds()
       else if (findNamed(hit.object, ['CV'])) setCvOpen(true)
       else if (findNamed(hit.object, ['Whiteboard'])) setSkillsOpen(true)
-      else if (findNamed(hit.object, ['Leds'])) setLedsOpen(true)
+      else if (findNamed(hit.object, ['Leds'])) setLedMenu({ x: event.clientX, y: event.clientY })
     }
 
     // zoom 4.5-18 units out; orbit only around the room's two open sides (+z to +x), from almost top-down to level with the target
@@ -619,7 +621,7 @@ export default function App() {
       setPrintsOpen(false)
       setCvOpen(false)
       setSkillsOpen(false)
-      setLedsOpen(false)
+      setLedMenu(null)
     }
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown)
@@ -868,11 +870,13 @@ export default function App() {
         selectableObjects.push(printer)
 
         // the printer frame and the chair are both near-black in the .glb and merged into one shape, so colour them apart:
-        // a matte grey printer frame, and a black chair with a silver spine
+        // a dark gunmetal printer frame, and a black chair with a silver spine
+        // (metal shows its colour only in reflections, which are dim here (ENV_FILL), so a light grey comes out as dark metal)
         printer.traverse((obj) => {
           if (obj.material?.name !== 'Material.001') return
-          obj.material.color.set(0x8c8c8c)
-          obj.material.roughness = 1
+          obj.material.color.set(0xa0a6ad)
+          obj.material.metalness = 0.9
+          obj.material.roughness = 0.3
         })
         model.getObjectByName('ChairPivot').traverse((obj) => {
           if (!obj.isMesh || obj.name === 'backrest') return
@@ -974,7 +978,7 @@ export default function App() {
     }
   }, [])
 
-  // the LED window's switch and colour, applied to the strips (also once at the start, so they begin on)
+  // the LED switch (the menu's, or the blind's) and colour, applied to the strips
   useEffect(() => {
     ledRef.current(ledOn, ledColor)
   }, [ledOn, ledColor])
@@ -1083,20 +1087,12 @@ export default function App() {
           </ul>
         </OsWindow>
       )}
-      {ledsOpen && (
-        <OsWindow title="led-strip" label="LED strip" onClose={() => setLedsOpen(false)}>
-          <h1>LED strip</h1>
-          <p className="subtitle">The lights along the top of the walls</p>
-          <div className="led-controls">
-            <label>
-              <input type="checkbox" checked={ledOn} onChange={(e) => setLedOn(e.target.checked)} /> On
-            </label>
-            <label>
-              {/* picking a colour switches them on, so the change shows */}
-              Colour <input type="color" value={ledColor} onChange={(e) => { setLedColor(e.target.value); setLedOn(true) }} />
-            </label>
-          </div>
-        </OsWindow>
+      {ledMenu && (
+        <div className="led-menu" role="group" aria-label="LED strip" style={{ left: ledMenu.x, top: ledMenu.y }}>
+          <button aria-pressed={ledOn} autoFocus onClick={() => setLedOn(!ledOn)}>{ledOn ? 'On' : 'Off'}</button>
+          {/* picking a colour switches them on, so the change shows */}
+          <input type="color" aria-label="LED colour" value={ledColor} onChange={(e) => { setLedColor(e.target.value); setLedOn(true) }} />
+        </div>
       )}
       {cvOpen && (
         <OsWindow title="cv" label="My CV" wide onClose={() => setCvOpen(false)}>

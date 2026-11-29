@@ -103,18 +103,42 @@
   list-style: none;
 }
 
-/* the LED window's switch and colour picker */
-.led-controls {
-  display: flex;
-  gap: 28px;
-  font-size: 14px;
-}
-.led-controls label {
+/* the LED strip's mini menu: a small pill just under where the strip was clicked, with the switch and a colour swatch */
+.led-menu {
+  position: fixed;
+  translate: -50% 14px;
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 5px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.6);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.3);
+  animation: pop-in 0.15s ease-out;
+}
+.led-menu button {
+  min-width: 52px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: #4a4a4a;
+  color: #ddd;
+  font: 600 13px system-ui, sans-serif;
   cursor: pointer;
 }
+.led-menu button[aria-pressed='true'] { background: #fff; color: #111; }
+.led-menu input[type='color'] {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+.led-menu input[type='color']::-webkit-color-swatch-wrapper { padding: 0; }
+.led-menu input[type='color']::-webkit-color-swatch { border: 0; border-radius: 50%; }
+.led-menu input[type='color']::-moz-color-swatch { border: 0; border-radius: 50%; }
 
 /* the photo grid in the Hobbies window */
 .prints {
