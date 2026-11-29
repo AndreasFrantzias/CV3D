@@ -11,7 +11,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js'
 import { drawDesktop, drawGitHubProfile, drawWhiteboard } from './screens.js'
-import { groundSpot, lumpyBall, addClouds, addBirds, addRabbits } from './outdoors.js'
+import { groundSpot, clearOf, lumpyBall, addTrail, addSign, addClouds, addBirds, addRabbits } from './outdoors.js'
 import './App.css'
 
 // the small monitor's Projects window lists this account's public repos
@@ -53,7 +53,10 @@ const SKILLS = [
 // e.g. { src: '/prints/benchy.jpg', caption: 'Benchy' }
 const PRINTS = []
 
-const LED_COLOR = '#9b5cff' // the LED strip's colour until one is picked in its window
+const LED_COLOR = '#9b5cff' // the LED strip's colour until one is picked in its menu
+
+// where the camera starts, looking into the room's open corner, and the point it orbits
+const OPENING_VIEW = { position: [6.9, 7.7, 5.2], target: [0.8, 2, -0.7] }
 
 const xyz = (v) => ({ x: v.x, y: v.y, z: v.z })
 
@@ -100,7 +103,7 @@ export default function App() {
     const scene = new THREE.Scene()
 
     const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000)
-    camera.position.set(6.9, 7.7, 5.2) // the opening view: looking into the room's open corner (target set on the controls below)
+    camera.position.set(...OPENING_VIEW.position) // target set on the controls below
 
     const renderer = new THREE.WebGLRenderer()
     //renderer.antialias = true
@@ -665,6 +668,12 @@ export default function App() {
         const m = new THREE.Matrix4(), q = new THREE.Quaternion(), pos = new THREE.Vector3(), scl = new THREE.Vector3()
         const tilt = new THREE.Euler(), col = new THREE.Color()
 
+        // the stepping-stone trail and the name sign (outdoors.js), placed first so the trees, bushes and rocks keep off them;
+        // the sign turns to face the opening view's direction, so the name reads level on screen
+        const trail = addTrail(scene, grass.position.y)
+        const sign = addSign(scene, grass.position.y, Math.atan2(OPENING_VIEW.position[0] - OPENING_VIEW.target[0], OPENING_VIEW.position[2] - OPENING_VIEW.target[2]))
+        const keepOff = [...trail, ...sign]
+
         // low-poly pines: three stacked four-sided pyramids, one unit tall, as one instanced mesh
         const TREES = 700
         const treeGeo = mergeGeometries([
@@ -675,7 +684,7 @@ export default function App() {
         const trees = new THREE.InstancedMesh(treeGeo, new THREE.MeshLambertMaterial({ color: 0x1f5a2c, flatShading: true }), TREES)
         for (let i = 0; i < TREES; i++) {
           // from just behind the orbiting camera (so none block the room) out to where the fog swallows them
-          groundSpot(11, 80, 0, pos).setY(grass.position.y)
+          groundSpot(11, 80, 0, pos, clearOf(keepOff, 2.5)).setY(grass.position.y) // 2.5: the widest trees' spread
           q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, Math.random() * Math.PI)
           trees.setMatrixAt(i, m.compose(pos, q, scl.setScalar(randFloat(3, 7))))
         }
@@ -686,7 +695,7 @@ export default function App() {
         const bushes = new THREE.InstancedMesh(lumpyBall(1, 0.8, 1.15), new THREE.MeshLambertMaterial({ flatShading: true }), BUSHES)
         const clump = new THREE.Vector3()
         for (let i = 0; i < BUSHES; i++) {
-          if (i % 3 === 0) groundSpot(5, 60, 5.5, clump)
+          if (i % 3 === 0) groundSpot(5, 60, 5.5, clump, clearOf(keepOff, 2.2)) // 2.2: the clump's spread plus a bush
           const size = randFloat(0.35, 0.8)
           pos.set(clump.x + randFloatSpread(2), grass.position.y + size * 0.4, clump.z + randFloatSpread(2)) // bottom sunk into the ground
           q.setFromEuler(tilt.set(randFloatSpread(0.4), Math.random() * Math.PI * 2, randFloatSpread(0.4)))
@@ -704,7 +713,7 @@ export default function App() {
         for (let i = 0; i < ROCKS; i++) {
           const first = i % 2 === 0
           if (first) {
-            groundSpot(4.5, 50, 4.6, rockSpot)
+            groundSpot(4.5, 50, 4.6, rockSpot, clearOf(keepOff, 1.6)) // 1.6: a boulder and its pebble
             rockSize = Math.hypot(rockSpot.x, rockSpot.z) > 8 && Math.random() < 0.2 ? randFloat(0.5, 1.1) : randFloat(0.12, 0.4)
           }
           const size = first ? rockSize : rockSize * randFloat(0.4, 0.7)
@@ -717,7 +726,7 @@ export default function App() {
         scene.add(rocks)
 
         // the moving parts of the outdoors (outdoors.js), updated every frame
-        tickers.push(addClouds(scene), addBirds(scene), addRabbits(scene, grass.position.y))
+        tickers.push(addClouds(scene), addBirds(scene), addRabbits(scene, grass.position.y, clearOf(sign, 0.7)))
 
         model.traverse((obj) => {
           if (obj.isMesh) {
@@ -923,7 +932,7 @@ export default function App() {
     const controls = new OrbitControls(camera, renderer.domElement)
     controls.enableDamping = true
     controls.dampingFactor = 0.05
-    controls.target.set(0.8, 2, -0.7)
+    controls.target.set(...OPENING_VIEW.target)
     Object.assign(controls, ORBIT_LIMITS)
 
     // ambient occlusion: the soft contact shadows in corners and under things that make Cycles renders look grounded
