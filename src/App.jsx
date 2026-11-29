@@ -9,7 +9,8 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { drawDesktop, drawGitHubProfile } from './screens.js'
+import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js'
+import { drawDesktop, drawGitHubProfile, drawWhiteboard } from './screens.js'
 import { groundSpot, lumpyBall, addClouds, addBirds, addRabbits } from './outdoors.js'
 import './App.css'
 
@@ -38,6 +39,14 @@ const BOOKS = [
 const SPORTS = [
   { name: 'Snowboarding', note: 'Started 3 years ago, Visited Bansko in Hungary,Parnassos' },
   { name: 'Basketball', note: 'I played basketball from middle school and i now play when i have the time' },
+]
+
+// written on the whiteboard, and shown in the Skills window that opens when it's clicked — fill these in (about 5 fit on the board)
+const SKILLS = [
+  { name: 'C / C++', note: 'University and side projects' },
+  { name: 'React & Three.js', note: 'This room is built with them' },
+  { name: 'Blender', note: 'Modelled everything in this room' },
+  { name: 'Quantum computing', note: 'The circuit on the board makes a Bell state' },
 ]
 
 // shown in the Hobbies window that opens when the 3D printer is clicked — put the photos in public/prints/ and list them here,
@@ -72,6 +81,7 @@ export default function App() {
   const [booksOpen, setBooksOpen] = useState(false)
   const [sportsOpen, setSportsOpen] = useState(false)
   const [printsOpen, setPrintsOpen] = useState(false)
+  const [skillsOpen, setSkillsOpen] = useState(false)
   const [cvOpen, setCvOpen] = useState(false)
   const [tracks, setTracks] = useState(null) // null = loading, false = couldn't load, else the track list
   const [projectsOpen, setProjectsOpen] = useState(false)
@@ -146,6 +156,7 @@ export default function App() {
       SnowGear: 'snow gear',
       Printer: '3D printer',
       CV: 'CV',
+      Whiteboard: 'whiteboard',
     }
 
     // amount: 0 = no glow, 1 = full HOVER_TINT
@@ -193,6 +204,16 @@ export default function App() {
       return obj
     }
 
+    // a texture painted on a canvas by draw(ctx, width, height)
+    function canvasTexture(width, height, draw) {
+      const canvas = Object.assign(document.createElement('canvas'), { width, height })
+      draw(canvas.getContext('2d'), width, height)
+      const texture = new THREE.CanvasTexture(canvas)
+      texture.colorSpace = THREE.SRGBColorSpace
+      texture.anisotropy = renderer.capabilities.getMaxAnisotropy() // stays sharp when seen at an angle
+      return texture
+    }
+
     // draw on a screen's glass: draw(ctx, width, height) paints a canvas sized to the glass, which then glows as the screen
     function paintScreen(screen, draw) {
       const glass = screen.children.find((mesh) => mesh.material?.name === 'screen')
@@ -212,19 +233,41 @@ export default function App() {
       const [uMin, uMax, vMin, vMax] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)]
       glass.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(us.flatMap((u, i) => [(u - uMin) / (uMax - uMin), (vs[i] - vMin) / (vMax - vMin)]), 2))
 
-      const canvas = document.createElement('canvas')
-      canvas.width = 1024
-      canvas.height = Math.round((1024 * (vMax - vMin)) / (uMax - uMin)) // the glass's own shape, so nothing is stretched
-      draw(canvas.getContext('2d'), canvas.width, canvas.height)
-      const texture = new THREE.CanvasTexture(canvas)
-      texture.colorSpace = THREE.SRGBColorSpace
-      texture.anisotropy = renderer.capabilities.getMaxAnisotropy() // stays sharp when seen at an angle
+      const texture = canvasTexture(1024, Math.round((1024 * (vMax - vMin)) / (uMax - uMin)), draw) // the glass's own shape, so nothing is stretched
       // all glow, no lit colour, like a real screen; the hover tint still adds on top of the white emissive
       glass.material.color.set(0x000000)
       glass.material.emissive.set(0xffffff)
       glass.material.emissiveMap = texture
       glass.material.emissiveIntensity = 1
     }
+
+    // the room in CV20.glb: the inner faces of the left wall (x) and back wall (z) are both at WALL, the open sides at ROOM_EDGE,
+    // and the wooden trim along the top of the walls starts at TRIM_BOTTOM
+    const WALL = -3.269, ROOM_EDGE = 3.81, TRIM_BOTTOM = 6.86
+
+    // LED strips along the top of both walls, just under the trim; they light up at night, when the blind is closed
+    const LED_COLOR = 0x9b5cff
+    const LED_GLOW = 8 // brightness of the light they throw on the walls
+    const ledStrip = new THREE.MeshStandardMaterial({ color: 0x333333, emissive: LED_COLOR, emissiveIntensity: 0, toneMapped: false })
+    const stripLength = ROOM_EDGE - WALL, stripMiddle = (ROOM_EDGE + WALL) / 2
+    RectAreaLightUniformsLib.init()
+    const ledLights = [
+      // [strip size, strip centre, the direction out of its wall]
+      [[0.04, 0.04, stripLength], [WALL + 0.02, TRIM_BOTTOM - 0.02, stripMiddle], [1, 0, 0]], // left wall, running along z
+      [[stripLength, 0.04, 0.04], [stripMiddle, TRIM_BOTTOM - 0.02, WALL + 0.02], [0, 0, 1]], // back wall, running along x
+    ].map(([size, centre, out]) => {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(...size), ledStrip)
+      strip.position.set(...centre)
+      scene.add(strip)
+      // its glow: a long thin area light out from the strip, facing down and into the wall, so the wall below lights up
+      // (the further out, the further down the wall the glow reaches)
+      const outward = new THREE.Vector3(...out)
+      const light = new THREE.RectAreaLight(LED_COLOR, 0, stripLength, 0.1)
+      light.position.copy(strip.position).addScaledVector(outward, 0.3)
+      light.lookAt(light.position.clone().sub(outward).setY(light.position.y - 1))
+      scene.add(light)
+      return light
+    })
 
     const BLIND_CLOSED_BOTTOM = 3.627 // top of the window sill in CV19.glb — lower edge of the closed blind
     let blindClosed = false
@@ -250,6 +293,9 @@ export default function App() {
       gsap.to(scene, { environmentIntensity: blindClosed ? ENV_FILL_DARK : ENV_FILL, ...tween })
       const { r, g, b } = blindClosed ? SKY_NIGHT : SKY_DAY
       gsap.to(sky, { r, g, b, ...tween })
+      // and night switches the LED strips on
+      gsap.to(ledStrip, { emissiveIntensity: blindClosed ? 1 : 0, ...tween })
+      ledLights.forEach((light) => gsap.to(light, { intensity: blindClosed ? LED_GLOW : 0, ...tween }))
     }
 
     // set when the model loads; the *Intensity values are the brightness given in Blender
@@ -305,6 +351,7 @@ export default function App() {
       else if (findNamed(hit.object, ['Printer'])) togglePrinter()
       else if (findNamed(hit.object, ['LaptopBase'])) toggleKeyboardLeds()
       else if (findNamed(hit.object, ['CV'])) setCvOpen(true)
+      else if (findNamed(hit.object, ['Whiteboard'])) setSkillsOpen(true)
     }
 
     // zoom 4.5-18 units out; orbit only around the room's two open sides (+z to +x), from almost top-down to level with the target
@@ -546,6 +593,7 @@ export default function App() {
       setSportsOpen(false)
       setPrintsOpen(false)
       setCvOpen(false)
+      setSkillsOpen(false)
     }
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown)
@@ -718,6 +766,32 @@ export default function App() {
         model.add(cv)
         selectableObjects.push(cv)
 
+        // the skills whiteboard on the left wall, beside the book shelf; clicking it opens the Skills window
+        const BOARD_WIDTH = 2.2, BOARD_HEIGHT = 1.3
+        const whiteboard = new THREE.Group()
+        whiteboard.name = 'Whiteboard'
+        // level with the shelf (y 4.04, books up to 4.93) and 0.25 left of it, above the laptop screen (top y 3.72)
+        whiteboard.position.set(WALL, 4.65, -0.02)
+        const aluminium = new THREE.MeshStandardMaterial({ color: 0xc0c0c0, metalness: 0.5, roughness: 0.4 })
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.05, BOARD_HEIGHT + 0.08, BOARD_WIDTH + 0.08), aluminium)
+        frame.position.x = 0.025
+        const boardTexture = canvasTexture(1024, Math.round((1024 * BOARD_HEIGHT) / BOARD_WIDTH), (ctx, w, h) => drawWhiteboard(ctx, w, h, SKILLS))
+        // rotateY: facing into the room (+x), with the drawing the right way round from there
+        const face = new THREE.Mesh(new THREE.PlaneGeometry(BOARD_WIDTH, BOARD_HEIGHT).rotateY(Math.PI / 2), new THREE.MeshStandardMaterial({ map: boardTexture, roughness: 0.35 }))
+        face.position.x = 0.051
+        // the marker tray under the board, with a red and a blue marker lying in it
+        const tray = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.03, 0.8), aluminium)
+        tray.position.set(0.1, -BOARD_HEIGHT / 2 - 0.06, -0.4)
+        whiteboard.add(frame, face, tray)
+        ;[0xd32f2f, 0x1f4fbf].forEach((color, i) => {
+          const marker = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.22, 8).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color, roughness: 0.5 }))
+          marker.position.set(0.1, tray.position.y + 0.033, tray.position.z - 0.15 + i * 0.3)
+          whiteboard.add(marker)
+        })
+        whiteboard.traverse((obj) => (obj.castShadow = obj.receiveShadow = true))
+        model.add(whiteboard)
+        selectableObjects.push(whiteboard)
+
         // the guitar and its strings have their origins at the world origin, so give them a shared pivot at the guitar's foot
         // (glTF names lose their dots, so the strings load as guitarString, guitarString001, ...)
         const guitarParts = model.children.filter((obj) => obj.name.startsWith('guitar'))
@@ -736,6 +810,11 @@ export default function App() {
         model.add(shelf)
         model.children.filter((obj) => obj.name.startsWith('book')).forEach((book) => shelf.attach(book))
         selectableObjects.push(shelf)
+        // the shelf and its books slide toward the back corner (CV20.glb has them at z -0.81 to 0.9; now -3.12 to -1.41, over the
+        // lamp and 0.15 short of the back wall), leaving room for the whiteboard beside them
+        const SHELF_SHIFT = -2.31
+        shelf.position.z = SHELF_SHIFT
+        model.getObjectByName('shelve').position.z += SHELF_SHIFT
 
         // same for the snow gear: a 'SnowGear' group, so a click on the board or the helmet shakes them all together
         const snowGear = new THREE.Group()
@@ -955,6 +1034,19 @@ export default function App() {
             {SPORTS.map((sport) => (
               <li key={sport.name}>
                 <strong>{sport.name}</strong> <span className="artist">{sport.note}</span>
+              </li>
+            ))}
+          </ul>
+        </OsWindow>
+      )}
+      {skillsOpen && (
+        <OsWindow title="skills" label="My skills" onClose={() => setSkillsOpen(false)}>
+          <h1>Skills</h1>
+          <p className="subtitle">What I build with</p>
+          <ul className="plain-list">
+            {SKILLS.map((skill) => (
+              <li key={skill.name}>
+                <strong>{skill.name}</strong> <span className="artist">{skill.note}</span>
               </li>
             ))}
           </ul>

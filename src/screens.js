@@ -1,4 +1,4 @@
-// what's drawn on the two screens in the room: canvas drawings that App.jsx turns into the screens' glow textures
+// the canvas drawings in the room that App.jsx turns into textures: the two screens' glow, and the whiteboard
 
 // the "Popular repositories" cards on the monitor's GitHub page (the live repo list is in the Projects window)
 const PINNED = [
@@ -160,4 +160,66 @@ export function drawGitHubProfile(ctx, w, h, user, bio) {
       ctx.fillRect(330 + week * 12.6, 580 + day * 12.6, 10, 10)
     }
   }
+}
+
+const MARKER = '"Segoe Print", "Comic Sans MS", "Chalkboard SE", "Marker Felt", cursive' // handwriting, whichever the OS has
+
+// the whiteboard: the skills list in marker, and a quantum circuit doodle; laid out for 1024 wide, about 600 tall (5 skills fit)
+export function drawWhiteboard(ctx, w, h, skills) {
+  ctx.fillStyle = '#f5f7f7'
+  ctx.fillRect(0, 0, w, h)
+  // ghosts of old notes, not quite wiped off
+  ctx.fillStyle = 'rgb(110 130 140 / 0.07)'
+  for (const [x, y, rx, ry] of [[720, 110, 170, 45], [250, 520, 210, 35], [900, 520, 100, 60]]) {
+    ctx.beginPath()
+    ctx.ellipse(x, y, rx, ry, -0.1, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.lineCap = ctx.lineJoin = 'round'
+  ctx.textBaseline = 'middle'
+
+  // the list, under a blue heading
+  ctx.fillStyle = ctx.strokeStyle = '#1f4fbf'
+  ctx.font = `700 68px ${MARKER}`
+  ctx.fillText('Skills', 60, 80)
+  ctx.lineWidth = 6
+  ctx.beginPath()
+  ctx.moveTo(58, 130)
+  ctx.quadraticCurveTo(160, 140, 270, 122)
+  ctx.stroke()
+  ctx.fillStyle = '#222'
+  ctx.font = `40px ${MARKER}`
+  skills.forEach((skill, i) => ctx.fillText(`• ${skill.name}`, 70, 200 + i * 72, 440))
+
+  // a Bell-state circuit: H on the top qubit, then a CNOT onto the bottom one
+  const left = 610, right = 970, wires = [220, 340], cnotX = 840
+  ctx.strokeStyle = ctx.fillStyle = '#222'
+  ctx.lineWidth = 4
+  ctx.font = `36px ${MARKER}`
+  for (const y of wires) {
+    ctx.fillText('|0⟩', left - 72, y)
+    ctx.beginPath()
+    ctx.moveTo(left, y)
+    ctx.lineTo(right, y)
+    ctx.stroke()
+  }
+  ctx.fillStyle = '#f5f7f7'
+  ctx.fillRect(670, wires[0] - 36, 72, 72)
+  ctx.strokeRect(670, wires[0] - 36, 72, 72)
+  ctx.fillStyle = '#222'
+  ctx.fillText('H', 690, wires[0])
+  ctx.beginPath()
+  ctx.arc(cnotX, wires[0], 12, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.beginPath()
+  ctx.moveTo(cnotX, wires[0])
+  ctx.lineTo(cnotX, wires[1] + 28)
+  ctx.moveTo(cnotX + 28, wires[1])
+  ctx.arc(cnotX, wires[1], 28, 0, Math.PI * 2)
+  ctx.moveTo(cnotX - 28, wires[1])
+  ctx.lineTo(cnotX + 28, wires[1])
+  ctx.stroke()
+  ctx.fillStyle = '#c62828'
+  ctx.font = `38px ${MARKER}`
+  ctx.fillText('= (|00⟩ + |11⟩) / √2', 590, 450, 420)
 }
